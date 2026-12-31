@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}Alert Queue – SOC Triage Console{% endblock %}
+
+{% block content %}
+<section class="stats-row">
+  <div class="stat-card">
+    <div class="stat-value">{{ stats.total_events }}</div>
+    <div class="stat-label">Total Events</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-value">{{ stats.total_alerts }}</div>
+    <div class="stat-label">Total Alerts</div>
+  </div>
+  <div class="stat-card highlight">
+    <div class="stat-value">{{ stats.high_severity_alerts }}</div>
+    <div class="stat-label">High Severity</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-value">{{ stats.open_cases }}</div>
+    <div class="stat-label">Open Cases</div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-header">
+    <h2>Alert Queue</h2>
+    <div class="actions">
+      <button id="btn-ingest" class="btn secondary">Ingest Events</button>
+      <button id="btn-detect" class="btn primary">Run Detection</button>
+    </div>
+  </div>
+
+  {% if alerts %}
+  <div class="table-wrap">
+    <table class="alert-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Title</th>
+          <th>Severity</th>
+          <th>Rule</th>
+          <th>Status</th>
+          <th>Created</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in alerts %}
+        <tr class="alert-row" data-id="{{ a.id }}" tabindex="0">
+          <td class="mono">{{ a.id }}</td>
+          <td>{{ a.title }}</td>
+          <td><span class="sev sev-{{ a.severity }}">{{ a.severity }}</span></td>
+          <td class="mono">{{ a.rule_name }}</td>
+          <td><span class="status status-{{ a.status }}">{{ a.status }}</span></td>
+          <td class="mono">{{ a.created_at.strftime('%Y-%m-%d %H:%M') if a.created_at else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>No alerts yet.</p>
+    <p class="hint">Generate events → Ingest → Run Detection to populate the queue.</p>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel detail-panel" id="detail-panel" hidden>
+  <div class="panel-header">
+    <h2>Alert Detail</h2>
+    <button id="btn-close-detail" class="btn secondary small">Close</button>
+  </div>
+  <div id="detail-body" class="detail-body">
+    <p class="muted">Select an alert from the queue.</p>
+  </div>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const toast = document.getElementById('toast');
+  function showToast(msg, isError) {
+    toast.textContent = msg;
+    toast.className = 'toast' + (isError ? ' error' : '');
+    toast.hidden = false;
+    setTimeout(() => { toast.hidden = true; }, 4000);
+  }
+
+  document.getElementById('btn-ingest').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-ingest');
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/ingest', { method: 'POST' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || 'Ingest failed');
+      showToast(j.message || 'Ingest complete');
+      setTimeout(() => location.reload(), 1200);
+    } catch (e) {
+      showToast(e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('btn-detect').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-detect');
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/detect', { method: 'POST' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || 'Detection failed');
+      showToast(j.message || 'Detection complete');
+      setTimeout(() => location.reload(), 1200);
+    } catch (e) {
+      showToast(e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  const detailPanel = document.getElementById('detail-panel');
+  const detailBody = document.getElementById('detail-body');
+
+  document.getElementById('btn-close-detail').addEventListener('click', () => {
+    detailPanel.hidden = true;
+  });
+
+  async function loadDetail(id) {
+    detailPanel.hidden = false;
+    detailBody.innerHTML = '<p class="muted">Loading…</p>';
+    try {
+      const r = await fetch('/api/alerts/' + id);
+      if (!r.ok) throw new Error('Alert not found');
+      const a = await r.json();
+      let html = `
+        <div class="detail-grid">
+          <div><span class="label">Title</span><div>${esc(a.title)}</div></div>
+          <div><span class="label">Severity</span><div><span class="sev sev-${esc(a.severity)}">${esc(a.severity)}</span></div></div>
+          <div><span class="label">Rule</span><div class="mono">${esc(a.rule_name)}</div></div>
+          <div><span class="label">Status</span><div><span class="status status-${esc(a.status)}">${esc(a.status)}</span></div></div>
+          <div><span class="label">Created</span><div class="mono">${esc(a.created_at)}</div></div>
+          <div><span class="label">Evidence Event IDs</span><div class="mono">${(a.evidence_event_ids || []).join(', ')}</div></div>
+        </div>
+        <div class="desc-block">
+          <span class="label">Description</span>
+          <p>${esc(a.description)}</p>
+        </div>
+        <h3>Evidence Events</h3>
+      `;
+      if (a.evidence_events && a.evidence_events.length) {
+        html += '<div class="evidence-list">';
+        for (const e of a.evidence_events) {
+          html += `
+            <div class="evidence-card">
+              <div class="ev-meta">
+                <span class="mono">#${e.id}</span>
+                <span class="mono">${esc(e.event_id)}</span>
+                <span>${esc(e.operating_system)}</span>
+                <span class="sev sev-${esc(e.severity)}">${esc(e.severity)}</span>
+              </div>
+              <div class="ev-fields">
+                <span>Type: <strong>${esc(e.event_type)}</strong></span>
+                <span>User: <strong>${esc(e.username || '—')}</strong></span>
+                <span>IP: <strong>${esc(e.source_ip || '—')}</strong></span>
+                <span>Process: <strong>${esc(e.process_name || '—')}</strong></span>
+                <span>Time: <strong class="mono">${esc(e.timestamp)}</strong></span>
+              </div>
+              <pre class="raw-log">${esc(e.raw_log)}</pre>
+            </div>`;
+        }
+        html += '</div>';
+      } else {
+        html += '<p class="muted">No evidence events loaded.</p>';
+      }
+      detailBody.innerHTML = html;
+    } catch (e) {
+      detailBody.innerHTML = `<p class="error-text">${esc(e.message)}</p>`;
+    }
+  }
+
+  function esc(s) {
+    if (s === null || s === undefined) return '';
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  document.querySelectorAll('.alert-row').forEach(row => {
+    row.addEventListener('click', () => loadDetail(row.dataset.id));
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        loadDetail(row.dataset.id);
+      }
+    });
+  });
+</script>
+{% endblock %}

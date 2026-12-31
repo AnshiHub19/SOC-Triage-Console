@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}SOC Triage Console{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◈</span>
+      <span class="product">SOC Triage Console</span>
+    </div>
+    <div class="meta">
+      <span id="health-indicator" class="health unknown" title="Checking…">●</span>
+      <span class="date">{{ now }}</span>
+    </div>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  <script>
+    async function checkHealth() {
+      const el = document.getElementById('health-indicator');
+      try {
+        const r = await fetch('/api/health');
+        const j = await r.json();
+        if (j.status === 'ok') {
+          el.className = 'health ok';
+          el.title = 'System healthy – DB ' + j.database;
+        } else {
+          el.className = 'health degraded';
+          el.title = 'Degraded: ' + j.database;
+        }
+      } catch (e) {
+        el.className = 'health error';
+        el.title = 'Unreachable';
+      }
+    }
+    checkHealth();
+    setInterval(checkHealth, 30000);
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
